@@ -1,0 +1,74 @@
+name: One-time import of source archive
+
+
+
+on:
+
+  workflow_dispatch:
+  
+
+
+permissions:
+
+  contents: write
+  
+
+
+jobs:
+
+  import:
+  
+    runs-on: ubuntu-latest
+    
+    steps:
+    
+      - name: Checkout repository
+      
+        uses: actions/checkout@v4
+        
+      - name: Expand source archive and commit source tree
+      
+        run: |
+        
+          set -euo pipefail
+          
+          test -f rosa-exclusiva-vercel-tidb-ready.zip
+          
+          mkdir .import
+          
+          unzip -q rosa-exclusiva-vercel-tidb-ready.zip -d .import
+          
+          cp -a .import/. .
+          
+          rm -rf .import rosa-exclusiva-vercel-tidb-ready.zip
+          
+          rm -f .github/workflows/import-onlyfuego.yml
+          
+          git config user.name "github-actions[bot]"
+          
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          
+          git add -A
+          
+          git commit -m "Import tested OnlyFuego source"
+          
+          git push
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
