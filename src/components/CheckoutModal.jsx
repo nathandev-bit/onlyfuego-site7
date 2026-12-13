@@ -173,9 +173,7 @@ const paymentNoticeTitle = paymentNoticeState === 'checking'
 const paymentNoticeText = paymentNoticeState === 'checking'
     ? 'Esta consulta não confirma o pagamento. A aprovação só acontece depois que o recebimento real for conferido.'
     : paymentNoticeState === 'waiting'
-    ? pixTestMode
-      ? 'Estamos preparando as informações do seu pedido.'
-      : order?.localOnly
+    ? order?.localOnly
         ? 'Este pedido local não comprova um pagamento real nem libera acesso.'
         : 'Seu pedido continua pendente até a conferência do recebimento. Após a confirmação real no painel, esta tela abrirá automaticamente o acesso ao plano escolhido.'
     : order?.localOnly
@@ -254,8 +252,8 @@ const paymentNoticeText = paymentNoticeState === 'checking'
                   {paymentNoticeState === 'checking' ? 'Consultando…' : paymentAcknowledged ? 'Verificar novamente' : 'Já paguei'}
                 </button>
                 {paymentNoticeState !== 'idle' && (
-                  <div className={`payment-status ${isTestCompletion ? 'payment-status-paid' : ''}`} role="status" aria-live="polite">
-                    <span className={`status-icon ${isTestCompletion ? 'status-check' : 'status-clock'}`} aria-hidden="true"><img src={isTestCompletion ? ICONS.check : ICONS.clock} alt="" /></span>
+                  <div className="payment-status" role="status" aria-live="polite">
+                    <span className="status-icon status-clock" aria-hidden="true"><img src={ICONS.clock} alt="" /></span>
                     <div><strong>{paymentNoticeTitle}</strong><p>{paymentNoticeText}</p></div>
                   </div>
                 )}
