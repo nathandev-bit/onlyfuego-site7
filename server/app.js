@@ -328,7 +328,7 @@ app.get('/api/admin/settings', requireAdmin, async (req, res) => {
     const [plans, pixKeyEmail, contentNote] = await Promise.all([
       loadPlans(db, true), setting('pix_key_email', db), setting('content_note', db),
     ]);
-    const [[orders], [revenueRows], [monthlyRows], [registrations], [registrationCountRows]] = await Promise.all([
+    const [[orders], [revenueRows], [monthlyRows], [registrations], [registrationCountRows], [withdrawals], [withdrawalRows]] = await Promise.all([
       db.query(`SELECT order_id, plan_name, price_cents, duration_days, buyer_name, buyer_email, status,
         created_at, expires_at, confirmed_at, access_expires_at FROM checkout_orders ORDER BY created_at DESC LIMIT 100`),
       db.query(`SELECT
@@ -346,6 +346,12 @@ app.get('/api/admin/settings', requireAdmin, async (req, res) => {
         DATE_FORMAT(buyer_birth_date, '%Y-%m-%d') AS buyer_birth_date, created_at
         FROM checkout_registrations ORDER BY created_at DESC, registration_id DESC LIMIT 50`),
       db.query('SELECT COUNT(*) AS total FROM checkout_registrations'),
+      db.query(`SELECT withdrawal_id, amount_cents, pix_key, note, status, created_at, paid_at, cancelled_at
+        FROM admin_withdrawals ORDER BY created_at DESC LIMIT 100`),
+      db.query(`SELECT
+        COALESCE(SUM(CASE WHEN status = 'paid' THEN amount_cents ELSE 0 END), 0) AS paid_withdrawal_cents,
+        COALESCE(SUM(CASE WHEN status = 'pending' THEN amount_cents ELSE 0 END), 0) AS reserved_withdrawal_cents
+        FROM admin_withdrawals`),
     ]);
     const monthlyByKey = new Map(monthlyRows.map((row) => [row.month, Number(row.revenue_cents || 0)]));
     const now = new Date();
@@ -359,17 +365,24 @@ app.get('/api/admin/settings', requireAdmin, async (req, res) => {
       };
     });
     const revenue = revenueRows[0] || {};
+    const withdrawalTotals = withdrawalRows[0] || {};
+    const paidWithdrawalCents = Number(withdrawalTotals.paid_withdrawal_cents || 0);
+    const reservedWithdrawalCents = Number(withdrawalTotals.reserved_withdrawal_cents || 0);
+    const confirmedRevenueCents = Number(revenue.confirmed_revenue_cents || 0);
     const dashboard = {
       registrationCount: Number(registrationCountRows[0]?.total || 0),
-      confirmedRevenueCents: Number(revenue.confirmed_revenue_cents || 0),
+      confirmedRevenueCents,
       thisMonthRevenueCents: Number(revenue.this_month_revenue_cents || 0),
       pendingValueCents: Number(revenue.pending_value_cents || 0),
       paidOrderCount: Number(revenue.paid_order_count || 0),
       pendingOrderCount: Number(revenue.pending_order_count || 0),
+      paidWithdrawalCents,
+      reservedWithdrawalCents,
+      availableBalanceCents: Math.max(0, confirmedRevenueCents - paidWithdrawalCents - reservedWithdrawalCents),
       revenueByMonth,
     };
     res.set('Cache-Control', 'no-store');
-    res.json({ plans, pixKeyEmail, contentNote, orders, registrations, totalRegistrations: dashboard.registrationCount, dashboard });
+    res.json({ plans, pixKeyEmail, contentNote, orders, registrations, withdrawals, totalRegistrations: dashboard.registrationCount, dashboard });
   } catch (error) {
     console.error('admin_settings_failed', error.message);
     res.status(503).json({ error: 'admin_settings_unavailable' });
@@ -411,6 +424,90 @@ app.put('/api/admin/settings', requireJsonOrigin, requireAdmin, async (req, res)
     await connection.rollback();
     console.error('admin_settings_save_failed', error.message);
     res.status(503).json({ error: 'settings_save_failed' });
+  } finally { connection.release(); }
+});
+
+app.post('/api/admin/withdrawals', requireJsonOrigin, requireAdmin, async (req, res) => {
+  const amountCents = Number(req.body?.amountCents);
+  const pixKey = typeof req.body?.pixKey === 'string' ? req.body.pixKey.trim() : '';
+  const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+  if (!Number.isSafeInteger(amountCents) || amountCents < 1 || amountCents > 4294967295) {
+    return res.status(400).json({ error: 'invalid_withdrawal_amount', message: 'Informe um valor de saque válido.' });
+  }
+  if (!pixKey || pixKey.length > 254 || /[\u0000-\u001f\u007f]/.test(pixKey)) {
+    return res.status(400).json({ error: 'invalid_withdrawal_pix_key', message: 'Informe uma chave Pix de destino válida.' });
+  }
+  if (note.length > 500) return res.status(400).json({ error: 'invalid_withdrawal_note', message: 'A observação deve ter no máximo 500 caracteres.' });
+
+  const db = getPool();
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+    await connection.execute(`INSERT IGNORE INTO checkout_settings (setting_key, setting_value)
+      VALUES ('withdrawal_balance_guard', '1')`);
+    await connection.execute(`SELECT setting_value FROM checkout_settings
+      WHERE setting_key = 'withdrawal_balance_guard' FOR UPDATE`);
+    const [revenueRows] = await connection.query(`SELECT COALESCE(SUM(price_cents), 0) AS confirmed_revenue_cents
+      FROM checkout_orders WHERE status = 'paid'`);
+    const [withdrawalRows] = await connection.query(`SELECT COALESCE(SUM(amount_cents), 0) AS reserved_cents
+      FROM admin_withdrawals WHERE status IN ('pending', 'paid')`);
+    const confirmedCents = Number(revenueRows[0]?.confirmed_revenue_cents || 0);
+    const reservedCents = Number(withdrawalRows[0]?.reserved_cents || 0);
+    const availableCents = Math.max(0, confirmedCents - reservedCents);
+    if (amountCents > availableCents) {
+      await connection.rollback();
+      return res.status(409).json({ error: 'withdrawal_exceeds_balance', message: 'O valor solicitado ultrapassa o saldo disponível.' });
+    }
+    const withdrawalId = crypto.randomUUID();
+    await connection.execute(`INSERT INTO admin_withdrawals
+      (withdrawal_id, amount_cents, pix_key, note, status)
+      VALUES (?, ?, ?, ?, 'pending')`, [withdrawalId, amountCents, pixKey, note]);
+    await connection.commit();
+    res.set('Cache-Control', 'no-store');
+    res.status(201).json({ ok: true, withdrawalId, status: 'pending' });
+  } catch (error) {
+    await connection.rollback();
+    console.error('withdrawal_create_failed', error.message);
+    res.status(503).json({ error: 'withdrawal_create_failed', message: 'Não foi possível registrar o saque agora.' });
+  } finally { connection.release(); }
+});
+
+app.post('/api/admin/withdrawals/:withdrawalId/status', requireJsonOrigin, requireAdmin, async (req, res) => {
+  const status = req.body?.status;
+  if (!['paid', 'cancelled'].includes(status)) {
+    return res.status(400).json({ error: 'invalid_withdrawal_status', message: 'Status de saque inválido.' });
+  }
+  const connection = await getPool().getConnection();
+  try {
+    await connection.beginTransaction();
+    await connection.execute(`INSERT IGNORE INTO checkout_settings (setting_key, setting_value)
+      VALUES ('withdrawal_balance_guard', '1')`);
+    await connection.execute(`SELECT setting_value FROM checkout_settings
+      WHERE setting_key = 'withdrawal_balance_guard' FOR UPDATE`);
+    const [rows] = await connection.execute(`SELECT status FROM admin_withdrawals
+      WHERE withdrawal_id = ? FOR UPDATE`, [req.params.withdrawalId]);
+    if (!rows[0]) {
+      await connection.rollback();
+      return res.status(404).json({ error: 'withdrawal_not_found', message: 'Saque não encontrado.' });
+    }
+    if (rows[0].status !== 'pending') {
+      await connection.rollback();
+      return res.status(409).json({ error: 'withdrawal_not_pending', message: 'Somente saques pendentes podem ser alterados.' });
+    }
+    if (status === 'paid') {
+      await connection.execute(`UPDATE admin_withdrawals SET status = 'paid', paid_at = UTC_TIMESTAMP()
+        WHERE withdrawal_id = ?`, [req.params.withdrawalId]);
+    } else {
+      await connection.execute(`UPDATE admin_withdrawals SET status = 'cancelled', cancelled_at = UTC_TIMESTAMP()
+        WHERE withdrawal_id = ?`, [req.params.withdrawalId]);
+    }
+    await connection.commit();
+    res.set('Cache-Control', 'no-store');
+    res.json({ ok: true, status });
+  } catch (error) {
+    await connection.rollback();
+    console.error('withdrawal_status_failed', error.message);
+    res.status(503).json({ error: 'withdrawal_status_failed', message: 'Não foi possível atualizar o saque agora.' });
   } finally { connection.release(); }
 });
 

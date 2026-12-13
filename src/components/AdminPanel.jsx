@@ -14,6 +14,9 @@ export default function AdminPanel() {
   const [busy, setBusy] = useState(false);
   const [registrationPage, setRegistrationPage] = useState({ registrations: [], totalRegistrations: 0, offset: 0, limit: 50 });
   const [registrationBusy, setRegistrationBusy] = useState(false);
+  const [withdrawalAmount, setWithdrawalAmount] = useState('');
+  const [withdrawalPixKey, setWithdrawalPixKey] = useState('');
+  const [withdrawalNote, setWithdrawalNote] = useState('');
 
   async function loadSettings() {
     const response = await fetch('/api/admin/settings', { cache: 'no-store' });
@@ -117,6 +120,46 @@ export default function AdminPanel() {
     finally { setBusy(false); }
   }
 
+  async function createWithdrawal(event) {
+    event.preventDefault();
+    const amountCents = Math.round(Number(withdrawalAmount) * 100);
+    setBusy(true);
+    setMessage('');
+    try {
+      const response = await fetch('/api/admin/withdrawals', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amountCents, pixKey: withdrawalPixKey, note: withdrawalNote }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || 'Não foi possível registrar o saque.');
+      setWithdrawalAmount('');
+      setWithdrawalPixKey('');
+      setWithdrawalNote('');
+      setMessage('Saque registrado como pendente. Faça a transferência pelo seu banco e depois marque como pago.');
+      await loadSettings();
+    } catch (error) { setMessage(error.message); }
+    finally { setBusy(false); }
+  }
+
+  async function updateWithdrawalStatus(withdrawalId, status) {
+    const prompt = status === 'paid'
+      ? 'Confirme que você já fez a transferência pelo seu banco antes de marcar este saque como pago.'
+      : 'Cancelar este saque pendente e devolver o valor ao saldo disponível?';
+    if (!window.confirm(prompt)) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const response = await fetch(`/api/admin/withdrawals/${encodeURIComponent(withdrawalId)}/status`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || 'Não foi possível atualizar o saque.');
+      setMessage(status === 'paid' ? 'Saque marcado como pago.' : 'Saque cancelado; o valor voltou ao saldo disponível.');
+      await loadSettings();
+    } catch (error) { setMessage(error.message); }
+    finally { setBusy(false); }
+  }
+
   async function logout() {
     await fetch('/api/admin/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     window.location.reload();
@@ -151,6 +194,27 @@ export default function AdminPanel() {
                 return <div className="admin-chart-column" key={month.month} title={`${month.label}: ${money(month.revenueCents)}`}><span className="admin-chart-value">{money(month.revenueCents)}</span><div className="admin-chart-track"><i style={{ height: `${height}%` }} /></div><span className="admin-chart-label">{month.label}</span></div>;
               })}
             </div></div>
+          </section>
+          <section className="admin-card">
+            <div className="admin-section-heading"><div><h2>Saldo e saques</h2><p className="admin-help">O saldo considera apenas pagamentos confirmados, menos saques pendentes e pagos. O sistema não transfere dinheiro: faça o Pix pelo seu banco e só então marque o saque como pago.</p></div></div>
+            <div className="withdrawal-metrics">
+              <article className="admin-metric admin-metric-primary"><span>Saldo disponível</span><strong>{money(data.dashboard?.availableBalanceCents || 0)}</strong><small>Disponível para registrar um saque</small></article>
+              <article className="admin-metric"><span>Saques pendentes</span><strong>{money(data.dashboard?.reservedWithdrawalCents || 0)}</strong><small>Reservados até pagar ou cancelar</small></article>
+              <article className="admin-metric"><span>Total sacado</span><strong>{money(data.dashboard?.paidWithdrawalCents || 0)}</strong><small>Marcado como pago manualmente</small></article>
+            </div>
+            <form className="withdrawal-form" onSubmit={createWithdrawal}>
+              <label className="admin-field">Valor do saque (R$)<input type="number" min="0.01" step="0.01" max={((data.dashboard?.availableBalanceCents || 0) / 100).toFixed(2)} value={withdrawalAmount} onChange={(event) => setWithdrawalAmount(event.target.value)} required /></label>
+              <label className="admin-field">Chave Pix de destino<input type="text" autoComplete="off" maxLength="254" value={withdrawalPixKey} onChange={(event) => setWithdrawalPixKey(event.target.value)} placeholder="Digite a chave que receberá o saque" required /></label>
+              <label className="admin-field withdrawal-note">Observação (opcional)<input type="text" maxLength="500" value={withdrawalNote} onChange={(event) => setWithdrawalNote(event.target.value)} placeholder="Ex.: transferência feita pelo banco" /></label>
+              <button className="admin-save withdrawal-submit" type="submit" disabled={busy || (data.dashboard?.availableBalanceCents || 0) <= 0}>{busy ? 'Salvando…' : 'Registrar saque pendente'}</button>
+            </form>
+            {data.withdrawals?.length ? <div className="admin-withdrawals">{data.withdrawals.map((withdrawal) => (
+              <article className="admin-withdrawal" key={withdrawal.withdrawal_id}>
+                <div className="admin-withdrawal-details"><strong>{money(withdrawal.amount_cents)} · {withdrawal.status === 'pending' ? 'Pendente' : withdrawal.status === 'paid' ? 'Pago' : 'Cancelado'}</strong><span>Pix: {withdrawal.pix_key}</span>{withdrawal.note && <span>Observação: {withdrawal.note}</span>}<small>{dateTime(withdrawal.created_at)}{withdrawal.paid_at ? ` · Pago em ${dateTime(withdrawal.paid_at)}` : ''}{withdrawal.cancelled_at ? ` · Cancelado em ${dateTime(withdrawal.cancelled_at)}` : ''}</small></div>
+                {withdrawal.status === 'pending' && <div className="admin-withdrawal-actions"><button type="button" disabled={busy} onClick={() => updateWithdrawalStatus(withdrawal.withdrawal_id, 'paid')}>Marcar como pago</button><button type="button" disabled={busy} onClick={() => updateWithdrawalStatus(withdrawal.withdrawal_id, 'cancelled')}>Cancelar</button></div>}
+              </article>
+            ))}</div> : <p className="admin-muted">Nenhum saque registrado.</p>}
+            {message && <p className="admin-message" role="status">{message}</p>}
           </section>
           <section className="admin-card">
             <div className="admin-section-heading"><div><h2>Cadastros</h2><p className="admin-help">Nome, e-mail e data de nascimento enviados na tela de planos. A data não existia nos registros antigos e, por isso, não pode ser recuperada.</p></div><span className="admin-count-badge">{registrationPage.totalRegistrations} no total</span></div>

@@ -132,6 +132,17 @@ export async function initializeDatabase() {
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY admin_sessions_expiry (expires_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
+  await db.query(`CREATE TABLE IF NOT EXISTS admin_withdrawals (
+    withdrawal_id CHAR(36) NOT NULL PRIMARY KEY,
+    amount_cents INT UNSIGNED NOT NULL,
+    pix_key VARCHAR(254) NOT NULL,
+    note VARCHAR(500) NOT NULL DEFAULT '',
+    status ENUM('pending','paid','cancelled') NOT NULL DEFAULT 'pending',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    paid_at DATETIME NULL,
+    cancelled_at DATETIME NULL,
+    KEY admin_withdrawals_status_created (status, created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
 
   await db.query(`INSERT IGNORE INTO checkout_registrations
     (registration_id, order_id, plan_id, plan_name, buyer_name, buyer_email, buyer_birth_date, source, privacy_acknowledged_at, created_at)

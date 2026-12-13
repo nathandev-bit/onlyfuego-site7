@@ -617,3 +617,18 @@ h1 {
 .admin-pagination button:disabled{opacity:.42;cursor:not-allowed}
 @media(max-width:750px){.admin-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:650px){.privacy-consent{font-size:10px}.admin-section-heading{flex-direction:column;gap:5px}.admin-count-badge{margin:0 0 12px}.admin-revenue-chart{gap:5px}.admin-chart-value{font-size:8px}.admin-pagination{align-items:flex-start;flex-direction:column}.admin-pagination button{min-height:40px}}
+
+.withdrawal-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px;margin:8px 0 18px}
+.withdrawal-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end;gap:12px;padding:15px;border:1px solid rgba(255,255,255,.1);border-radius:13px;background:rgba(0,0,0,.12)}
+.withdrawal-form .withdrawal-note{grid-column:1/-1}
+.withdrawal-submit{margin-top:0;justify-self:start}
+.admin-withdrawals{display:flex;flex-direction:column;gap:9px;margin-top:15px}
+.admin-withdrawal{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px;border:1px solid rgba(255,255,255,.09);border-radius:12px;background:rgba(0,0,0,.15)}
+.admin-withdrawal-details{display:flex;min-width:0;flex-direction:column;gap:4px;overflow-wrap:anywhere}
+.admin-withdrawal-details strong{color:#ffe5f1;font-size:12px}
+.admin-withdrawal-details span,.admin-withdrawal-details small{color:var(--muted);font-size:10px;line-height:1.45}
+.admin-withdrawal-actions{display:flex;flex:0 0 auto;gap:8px}
+.admin-withdrawal-actions button{min-height:36px;padding:7px 10px;border:1px solid rgba(255,178,104,.42);border-radius:9px;background:rgba(198,117,40,.16);color:#ffdcbb;font-size:10px;font-weight:700;cursor:pointer}
+.admin-withdrawal-actions button:last-child{border-color:rgba(255,255,255,.2);background:rgba(255,255,255,.045);color:var(--muted)}
+.admin-withdrawal-actions button:disabled{opacity:.5;cursor:not-allowed}
+@media(max-width:650px){.withdrawal-metrics{grid-template-columns:1fr}.withdrawal-form{grid-template-columns:1fr}.withdrawal-form .withdrawal-note{grid-column:auto}.withdrawal-submit{width:100%;min-height:44px}.admin-withdrawal{align-items:stretch;flex-direction:column}.admin-withdrawal-actions{flex-direction:column}.admin-withdrawal-actions button{min-height:42px}}
