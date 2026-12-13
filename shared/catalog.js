@@ -21,10 +21,6 @@ export const isAtLeast18 = (birthDate, today = new Date()) => {
   return age >= 18;
 };
 
-export const getPaymentNoticeTimeoutState = ({ testMode, localOnly }) => (
-  testMode && localOnly ? 'test-complete' : 'pending'
-);
-
 export const DEFAULT_PLANS = [
   {
     id: 'inicial',
