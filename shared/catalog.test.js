@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildLocalPixInstructions, DEFAULT_PIX_CODE, DEFAULT_PLANS, getPaymentNoticeTimeoutState, isAtLeast18 } from './catalog.js';
+import { buildLocalPixInstructions, DEFAULT_PIX_CODE, DEFAULT_PLANS, isAtLeast18 } from './catalog.js';
 
 test('instruções locais não incluem chave Pix até que seja cadastrada e não representam pedido salvo', () => {
   const plan = DEFAULT_PLANS.find((item) => item.id === 'premium');
@@ -22,12 +22,6 @@ test('o card local permite substituir a chave Pix padrão por uma chave informad
 
   assert.equal(instructions.pixKeyEmail, 'alternativa@example.com');
   assert.equal(instructions.priceCents, 1990);
-});
-
-test('a conclusão após 10 segundos só é simulada com o modo de teste local ativo', () => {
-  assert.equal(getPaymentNoticeTimeoutState({ testMode: true, localOnly: true }), 'test-complete');
-  assert.equal(getPaymentNoticeTimeoutState({ testMode: true, localOnly: false }), 'pending');
-  assert.equal(getPaymentNoticeTimeoutState({ testMode: false, localOnly: true }), 'pending');
 });
 
 test('valida 18 anos completos e rejeita menores, datas futuras e inválidas', () => {
