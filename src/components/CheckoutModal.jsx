@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { buildLocalPixInstructions, DEFAULT_PLANS, getPaymentNoticeTimeoutState, isAtLeast18 } from '../../shared/catalog.js';
+import { buildLocalPixInstructions, DEFAULT_PLANS, isAtLeast18 } from '../../shared/catalog.js';
 
 const money = (cents) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format((cents || 0) / 100);
 const ICONS = {
@@ -37,6 +37,19 @@ export default function CheckoutModal({ onClose }) {
   const [paymentAcknowledged, setPaymentAcknowledged] = useState(false);
   const [paymentNoticeState, setPaymentNoticeState] = useState('idle');
 
+  async function refreshOrderStatus() {
+    if (!order?.orderId || !accessToken) return null;
+    try {
+      const response = await fetch(`/api/orders/${encodeURIComponent(order.orderId)}`, {
+        headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store',
+      });
+      if (!response.ok) return null;
+      const latest = await response.json();
+      setOrder((current) => ({ ...current, ...latest }));
+      return latest;
+    } catch { return null; }
+  }
+
   useEffect(() => {
     let alive = true;
     fetch('/api/checkout/config', { cache: 'no-store' })
@@ -65,27 +78,15 @@ export default function CheckoutModal({ onClose }) {
 
   useEffect(() => {
     if (!order?.orderId || !accessToken || order.status === 'paid') return undefined;
-    const checkStatus = async () => {
-      try {
-        const response = await fetch(`/api/orders/${encodeURIComponent(order.orderId)}`, {
-          headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store',
-        });
-        if (!response.ok) return;
-        const latest = await response.json();
-        setOrder((current) => ({ ...current, ...latest }));
-      } catch { /* A próxima consulta repete a verificação sem alterar o estado do pedido. */ }
-    };
-    const timer = window.setInterval(checkStatus, 10000);
+    const timer = window.setInterval(refreshOrderStatus, 10000);
     return () => window.clearInterval(timer);
   }, [order?.orderId, order?.status, accessToken]);
 
   useEffect(() => {
-    if (paymentNoticeState !== 'waiting' || !order || order.status === 'paid' || order.status === 'expired') return undefined;
-    const timer = window.setTimeout(() => {
-      setPaymentNoticeState(getPaymentNoticeTimeoutState({ testMode: pixTestMode, localOnly: Boolean(order.localOnly) }));
-    }, 10000);
-    return () => window.clearTimeout(timer);
-  }, [paymentNoticeState, order?.status, order?.localOnly, pixTestMode]);
+    if (order?.status === 'paid' && order.orderId && accessToken) {
+      window.location.replace(`/conteudos?orderId=${encodeURIComponent(order.orderId)}`);
+    }
+  }, [order?.status, order?.orderId, accessToken]);
 
   const selectedPlan = useMemo(() => config.plans.find((plan) => plan.id === selectedId) || null, [config.plans, selectedId]);
   const detailsPlan = useMemo(() => config.plans.find((plan) => plan.id === detailsId) || null, [config.plans, detailsId]);
@@ -161,27 +162,25 @@ export default function CheckoutModal({ onClose }) {
   const orderPriceCents = order?.priceCents ?? order?.plan?.priceCents ?? 0;
 const orderPlanId = order?.plan?.id;
 
-const isTestCompletion = paymentNoticeState === 'test-complete';
-
-const paymentNoticeTitle = isTestCompletion
-  ? 'Assinatura concluída'
-  : paymentNoticeState === 'waiting'
-    ? 'Pedido recebido com sucesso!'
+const paymentNoticeTitle = paymentNoticeState === 'checking'
+    ? 'Consultando o status do pedido…'
+    : paymentNoticeState === 'waiting'
+      ? 'Pagamento ainda não confirmado'
     : order?.localOnly
-      ? 'Pedido preparado com sucesso!'
+      ? 'Pedido de teste local'
       : 'Aguardando confirmação do pagamento.';
 
-const paymentNoticeText = isTestCompletion
-  ? 'Etapa concluída com sucesso. A confirmação do pagamento e a liberação foram confirmadas.'
-  : paymentNoticeState === 'waiting'
+const paymentNoticeText = paymentNoticeState === 'checking'
+    ? 'Esta consulta não confirma o pagamento. A aprovação só acontece depois que o recebimento real for conferido.'
+    : paymentNoticeState === 'waiting'
     ? pixTestMode
       ? 'Estamos preparando as informações do seu pedido.'
       : order?.localOnly
-        ? 'Seu pedido está preparado. A confirmação será realizada após o pagamentos.'
-        : 'Seu pagamento está sendo aguardado. Assim que confirmado, sua assinatura será liberada.'
+        ? 'Este pedido local não comprova um pagamento real nem libera acesso.'
+        : 'Seu pedido continua pendente até a conferência do recebimento. Após a confirmação real no painel, esta tela abrirá automaticamente o acesso ao plano escolhido.'
     : order?.localOnly
-      ? 'Seu pedido está pronto para a próxima etapa.'
-      : 'Estamos aguardando a confirmação do pagamento para concluir sua assinatura.';
+      ? 'Este pedido local não comprova um pagamento real nem libera acesso.'
+      : 'O acesso só será liberado depois que o recebimento real do Pix for conferido e confirmado.';
 
   return (
     <div className="checkout-overlay" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
@@ -206,7 +205,7 @@ const paymentNoticeText = isTestCompletion
             {pixTestMode && order.localOnly && (
               <div className="payment-status" role="note">
                 <span className="status-icon status-clock" aria-hidden="true"><img src={ICONS.clock} alt="" /></span>
-                <div><strong>Àrea de pagamento — ...</strong><p>Após o pagamento você irá ter todos os concluída liberado. Aproveite!</p></div>
+                <div><strong>Modo de teste local</strong><p>Este pedido é simulado: nenhum pagamento real será confirmado e nenhum conteúdo será liberado.</p></div>
               </div>
             )}
             {order.status === 'paid' ? (
@@ -242,12 +241,17 @@ const paymentNoticeText = isTestCompletion
                 <div className="payment-status">
                   <span className="status-icon status-clock" aria-hidden="true"><img src={ICONS.clock} alt="" /></span>
                   <div>
-                    <strong>{order.localOnly ? 'Pedido registra no site' : 'Aguardando o pagamento!'}</strong>
-                    <p>{order.localOnly ? 'Este card mostra as instruções Pix neste site. O site salva e confirma o pedido e libera acesso automaticamente.' : 'O acesso será liberado após ser efetuado o pagamento!'}</p>
+                    <strong>{order.localOnly ? 'Pedido de teste local' : 'Aguardando conferência do pagamento'}</strong>
+                    <p>{order.localOnly ? 'Este pedido de teste não comprova um pagamento real.' : 'O pedido só será aprovado após a conferência do recebimento real do Pix. Depois da confirmação, o acesso ao plano escolhido será aberto automaticamente.'}</p>
                   </div>
                 </div>
-                <button className="manual-payment-button" type="button" onClick={() => { setPaymentAcknowledged(true); setPaymentNoticeState('waiting'); }} aria-pressed={paymentAcknowledged}>
-                  {paymentAcknowledged ? 'Entendi' : 'Já paguei'}
+                <button className="manual-payment-button" type="button" disabled={paymentNoticeState === 'checking'} onClick={async () => {
+                  setPaymentAcknowledged(true);
+                  setPaymentNoticeState('checking');
+                  const latest = await refreshOrderStatus();
+                  if (latest?.status !== 'paid') setPaymentNoticeState('waiting');
+                }} aria-pressed={paymentAcknowledged}>
+                  {paymentNoticeState === 'checking' ? 'Consultando…' : paymentAcknowledged ? 'Verificar novamente' : 'Já paguei'}
                 </button>
                 {paymentNoticeState !== 'idle' && (
                   <div className={`payment-status ${isTestCompletion ? 'payment-status-paid' : ''}`} role="status" aria-live="polite">
@@ -265,7 +269,7 @@ const paymentNoticeText = isTestCompletion
             {pixTestMode && (
               <div className="payment-status" role="note">
                 <span className="status-icon status-clock" aria-hidden="true"><img src={ICONS.clock} alt="" /></span>
-                <div><strong>Aguarde o pagamento — ...</strong><p>Confirmar assinatura criará pedido, verificará pagamento e liberará acesso.</p></div>
+                <div><strong>Modo de teste local</strong><p>Este modo é apenas visual: não cria pedido real, não verifica pagamento e não libera conteúdo.</p></div>
               </div>
             )}
             <div className="selected-plan-summary">
